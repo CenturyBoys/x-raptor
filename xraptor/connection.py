@@ -12,6 +12,8 @@ from xraptor.core.interfaces import Antenna
 from xraptor.domain.request import Request
 from xraptor.domain.response import Response
 
+logger = logging.getLogger("xraptor")
+
 
 @dataclass(slots=True, frozen=True)
 class Connection:
@@ -75,7 +77,7 @@ class Connection:
                     # client gone; stop delivering instead of spinning forever
                     break
                 except Exception as error:  # pylint: disable=W0718
-                    logging.exception(error)
+                    logger.exception(error)
 
         task = asyncio.create_task(listener())
         task.add_done_callback(self._on_listener_done)
@@ -88,7 +90,7 @@ class Connection:
             return
         error = task.exception()
         if error is not None:
-            logging.error("antenna listener task failed: %r", error)
+            logger.error("antenna listener task failed: %r", error)
 
     async def close(self, close_code: CloseCode = CloseCode.NORMAL_CLOSURE):
         await self._unregister_all()

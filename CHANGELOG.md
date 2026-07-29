@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-07-29
+
+### Changed
+- Logging now goes through a dedicated `logging.getLogger("xraptor")` logger instead of the
+  root logger (module-level `logging.error/warning/exception/debug`). This lets consumers
+  configure xraptor's log level and handlers independently, and prevents xraptor diagnostics
+  from being silently dropped when another library pins the root logger's level.
+
 ## [0.4.0] - 2026-07-12
 
 ### Changed

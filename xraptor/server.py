@@ -23,6 +23,8 @@ from xraptor.observability import Metrics
 
 from .domain.request import Request
 
+logger = logging.getLogger("xraptor")
+
 
 @dataclass
 class MiddlewareConfig:
@@ -168,7 +170,7 @@ class XRaptor:
                 loop.add_signal_handler(sig, self.stop)
             except (NotImplementedError, RuntimeError):
                 # signal handlers may be unavailable (e.g. Windows, non-main thread)
-                logging.debug("could not install signal handler for %s", sig)
+                logger.debug("could not install signal handler for %s", sig)
 
     def stop(self) -> None:
         """Signal the serve() loop to shut down gracefully."""
@@ -284,16 +286,16 @@ class XRaptor:
                 await XRaptor._handle_request(message, connection)
         except websockets.exceptions.ConnectionClosed:
             # expected when a client disconnects — not an error, no traceback
-            logging.debug("connection closed by peer")
+            logger.debug("connection closed by peer")
             close_code = CloseCode.GOING_AWAY
         except websockets.exceptions.InvalidHandshake as error:
-            logging.exception(error)
+            logger.exception(error)
             close_code = CloseCode.TLS_HANDSHAKE
         except websockets.exceptions.WebSocketException as error:
-            logging.exception(error)
+            logger.exception(error)
             close_code = CloseCode.PROTOCOL_ERROR
         except Exception as error:  # pylint: disable=W0718
-            logging.exception(error)
+            logger.exception(error)
             close_code = CloseCode.ABNORMAL_CLOSURE
         finally:
             XRaptor._metrics.connections_active -= 1
@@ -307,7 +309,7 @@ class XRaptor:
         except ValueError as error:
             # client-side malformed input — drop it without a server-side traceback
             XRaptor._metrics.request_errors_total += 1
-            logging.warning("dropping malformed request: %s", error)
+            logger.warning("dropping malformed request: %s", error)
             return
 
         XRaptor._metrics.requests_total += 1
@@ -339,7 +341,7 @@ class XRaptor:
             )
         except Exception as error:  # pylint: disable=W0718
             XRaptor._metrics.request_errors_total += 1
-            logging.exception(error)
+            logger.exception(error)
             _response = Response.create(
                 request_id=request.request_id,
                 header={},
@@ -358,6 +360,6 @@ class XRaptor:
             connection.register_response_receiver(request)
             return await func(request)
         except Exception as error:  # pylint: disable=W0718
-            logging.exception(error)
+            logger.exception(error)
             await connection.unregister_response_receiver(request)
             return None

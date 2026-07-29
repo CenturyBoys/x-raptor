@@ -7,6 +7,8 @@ import witch_doctor
 
 from xraptor.core.interfaces import Antenna
 
+logger = logging.getLogger("xraptor")
+
 
 class Broadcast:
     __broadcast_id: str
@@ -91,7 +93,7 @@ class Broadcast:
             )
             for member, alive in zip(members, statuses, strict=True):
                 if isinstance(alive, Exception):
-                    logging.warning("is_alive check failed for %s: %r", member, alive)
+                    logger.warning("is_alive check failed for %s: %r", member, alive)
                     continue
                 if not alive:
                     self.remove_member(member)
@@ -112,4 +114,4 @@ class Broadcast:
             )
             for member, result in zip(members, results, strict=True):
                 if isinstance(result, Exception):
-                    logging.warning("broadcast post failed for %s: %r", member, result)
+                    logger.warning("broadcast post failed for %s: %r", member, result)
