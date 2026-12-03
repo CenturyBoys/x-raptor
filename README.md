@@ -369,6 +369,11 @@ Reconnection and cursor tracking work with any backend; **replaying the gap** ne
 resumable antenna (e.g. `RedisStreamAntenna`). Without one, the client still reconnects
 and re-subscribes — it just can't recover messages sent while it was away.
 
+**Clients.** The Python client above ships in this package. A Dart/Flutter client
+(same protocol, with resume) lives at
+[CenturyBoys/xraptor_dart](https://github.com/CenturyBoys/xraptor_dart). Any
+[PROTOCOL.md](./PROTOCOL.md)-conformant client interoperates.
+
 ## 📊 Observability
 
 The server exposes two HTTP endpoints on the same port (intercepted before the
@@ -437,6 +442,9 @@ The request/response **envelope** is serialized by a pluggable `Codec`. The defa
 is JSON (orjson), sent as a text frame — so existing clients work unchanged. An
 optional binary **MessagePack** codec (~20–50% smaller than JSON, schema-less) is
 available via the [`msgpack` extra](#messagepack).
+
+The full wire protocol (envelope, methods, negotiation, resume) is specified in
+[PROTOCOL.md](./PROTOCOL.md) — write a conformant client in any language.
 
 The codec is chosen **per connection** using the standard WebSocket subprotocol
 mechanism (`Sec-WebSocket-Protocol`), the moral equivalent of HTTP
