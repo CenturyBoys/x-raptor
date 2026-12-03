@@ -28,6 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per connection, registered as middleware (`.register(priority=...)`). Throttled
   messages get a `{"error": "rate limited"}` response with a `retry_after` header and
   increment the new `xraptor_rate_limited_total` metric. Off by default. (#6)
+- **Message resume/replay** via `xraptor.antennas.RedisStreamAntenna` (Redis Streams,
+  `redis_version` extra): each message is appended to a per-channel stream bounded by
+  `maxlen` and delivered with its id in `header["cursor"]`; a re-subscribe carrying
+  `header["since"]` replays what was produced after it, then tails live. New optional
+  `xraptor.ResumableAntenna` interface (`subscribe_resumable`) for custom resumable
+  backends. (#7)
+- **Client with reconnection + resume** (`xraptor.XRaptorClient`): async client that
+  reconnects with exponential backoff, re-sends active subscriptions, tracks the last
+  `cursor` per subscription and replays it as `since`, and offers `request()` for
+  one-shot GET/POST/PUT. (#9)
 
 ### Changed
 - `Request.payload` / `Response.payload` are now **any codec-serializable value**
