@@ -6,6 +6,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Pluggable wire codec** (`xraptor.Codec`): the request/response envelope is now
+  serialized by a swappable codec with a small registry (`register_codec`,
+  `available_subprotocols`). The default stays JSON (orjson). (#2)
+- **Content negotiation via `Sec-WebSocket-Protocol`**: the server advertises one
+  subprotocol per registered codec (`xraptor.v1+json`, `xraptor.v1+msgpack`, …) and
+  the negotiated value selects the codec per connection. Clients that negotiate no
+  subprotocol fall back to JSON, so existing clients are unaffected. (#3)
+- **Optional MessagePack codec** behind the new `msgpack` extra
+  (`pip install 'xraptor[msgpack]'`): a binary codec (~20–50% smaller than JSON,
+  schema-less), registered only when the extra is installed and sent as binary
+  frames. (#4)
+- Docs: "Why X-raptor", a "Serialization & content negotiation" section, a
+  "When to use this (and alternatives)" section, and a table of contents.
+
+### Changed
+- `Request.payload` / `Response.payload` are now **any codec-serializable value**
+  (previously required to be a `str`). A structured payload (dict/list/…) is encoded
+  **once** by the codec instead of being double-encoded as an escaped JSON string
+  inside the envelope. Passing a `str` payload still works and is sent verbatim, so
+  this is backward compatible on the wire for JSON clients. (#2)
+- Added `Request.encode(codec)` / `Response.encode(codec)` and `Request.from_wire(
+  data, codec)`; `json()` / `from_message()` are retained as JSON shortcuts.
+
 ## [0.4.1] - 2026-07-29
 
 ### Changed

@@ -10,7 +10,6 @@ from xraptor.domain.methods import MethodType
 @pytest.fixture(
     params=[
         {"request_id": 1.0},
-        {"payload": {}},
         {"header": ""},
         {"route": 1.0},
         {"method": True},
@@ -89,3 +88,31 @@ def test_json():
         "route": _r["route"],
         "method": "POST",
     }
+
+
+def test_structured_payload_is_encoded_once():
+    # A dict payload is serialized once by the codec (no escaped JSON-in-JSON).
+    _request = Request(
+        request_id="x",
+        payload={"chat_id": "abc"},
+        header={},
+        route="/r",
+        method=MethodType.POST,
+    )
+    decoded = json.loads(_request.json())
+    assert decoded["payload"] == {"chat_id": "abc"}  # dict, not an escaped string
+
+
+def test_from_wire_round_trips_structured_payload():
+    from xraptor.core.codec import DEFAULT_CODEC
+
+    _request = Request(
+        request_id="x",
+        payload={"n": [1, 2, 3]},
+        header={"h": "v"},
+        route="/r",
+        method=MethodType.PUT,
+    )
+    restored = Request.from_wire(_request.encode(DEFAULT_CODEC), DEFAULT_CODEC)
+    assert restored.payload == {"n": [1, 2, 3]}
+    assert restored.method is MethodType.PUT

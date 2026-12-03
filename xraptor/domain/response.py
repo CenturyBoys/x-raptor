@@ -1,14 +1,14 @@
 from dataclasses import dataclass
+from typing import Any
 
-import orjson
-
+from xraptor.core.codec import DEFAULT_CODEC, Codec
 from xraptor.domain.methods import MethodType
 
 
 @dataclass(slots=True, frozen=True)
 class Response:
     request_id: str
-    payload: str
+    payload: Any
     header: dict
     method: MethodType
 
@@ -19,33 +19,35 @@ class Response:
             raise TypeError(f"request_id is not of type {str}")
         if not isinstance(self.header, dict):
             raise TypeError(f"header is not of type {dict}")
-        if not isinstance(self.payload, str):
-            raise TypeError(f"payload is not of type {str}")
+        # `payload` is intentionally untyped (Any): a plain string or any
+        # codec-serializable structure (see Request for the rationale).
         if not isinstance(self.method, MethodType):
             raise TypeError(f"method is not of type {MethodType}")
 
     @classmethod
-    def create(cls, request_id: str, header: dict, payload: str, method: MethodType):
+    def create(cls, request_id: str, header: dict, payload: Any, method: MethodType):
         """
         create a new valid Response object instance
         :param method: the request method type that generated this response
         :param request_id: the origin request id
         :param header: string key value map
-        :param payload: string payload, normally json data
+        :param payload: the response body (string or codec-serializable structure)
         :return: Response instance
         """
         return cls(request_id=request_id, payload=payload, header=header, method=method)
 
+    def _envelope(self) -> dict[str, Any]:
+        return {
+            "request_id": self.request_id,
+            "payload": self.payload,
+            "header": self.header,
+            "method": self.method.name,
+        }
+
+    def encode(self, codec: Codec = DEFAULT_CODEC) -> str | bytes:
+        """Serialize to the wire using ``codec`` (text or binary frame)."""
+        return codec.encode(self._envelope())
+
     def json(self) -> str:
-        """
-        return a string data representation
-        :return:
-        """
-        return orjson.dumps(
-            {
-                "request_id": self.request_id,
-                "payload": self.payload,
-                "header": self.header,
-                "method": self.method.name,
-            }
-        ).decode()
+        """Return a JSON string representation (back-compat shortcut)."""
+        return DEFAULT_CODEC.encode(self._envelope())  # type: ignore[return-value]

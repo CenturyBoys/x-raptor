@@ -10,7 +10,6 @@ from xraptor.domain.methods import MethodType
 @pytest.fixture(
     params=[
         {"request_id": 1.0},
-        {"payload": {}},
         {"header": ""},
         {"method": True},
     ]

@@ -8,6 +8,7 @@ from websockets import WebSocketServerProtocol
 from websockets.exceptions import ConnectionClosed
 from websockets.frames import CloseCode
 
+from xraptor.core.codec import DEFAULT_CODEC, Codec, codec_for_subprotocol
 from xraptor.core.interfaces import Antenna
 from xraptor.domain.request import Request
 from xraptor.domain.response import Response
@@ -22,16 +23,21 @@ class Connection:
     remote_ip: str
     ws_server: WebSocketServerProtocol
     connection_id: str
+    codec: Codec = DEFAULT_CODEC
     response_receiver: dict = field(default_factory=dict)
 
     @classmethod
     def from_ws(cls, ws_server: WebSocketServerProtocol):
+        # The negotiated subprotocol (set after the handshake) picks the codec;
+        # a legacy client negotiates nothing and falls back to JSON.
+        subprotocol = getattr(ws_server, "subprotocol", None)
         return cls(
             path=ws_server.path,
             connection_hash=ws_server.__hash__(),  # pylint: disable=C2801
             remote_ip=ws_server.remote_address[0],
             ws_server=ws_server,
             connection_id=str(uuid4()),
+            codec=codec_for_subprotocol(subprotocol),
         )
 
     def register_response_receiver(self, request: Request):
@@ -72,7 +78,7 @@ class Connection:
                         payload=data,
                         method=request.method,
                     )
-                    await self.ws_server.send(_response.json())
+                    await self.ws_server.send(_response.encode(self.codec))
                 except ConnectionClosed:
                     # client gone; stop delivering instead of spinning forever
                     break
