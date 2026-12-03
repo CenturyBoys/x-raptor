@@ -181,6 +181,46 @@ async def test_legacy_client_without_subprotocol_uses_json(server_port):
     assert json.loads(raw)["payload"] == "hi"
 
 
+@pytest_asyncio.fixture
+async def origin_server_port():
+    """A server that only accepts the allowed origin."""
+    xraptor.XRaptor.set_antenna(MemoryAntenna)
+    server = xraptor.XRaptor("localhost", 0, origins=["http://allowed.example"])
+    server.load_routes()
+    task = asyncio.ensure_future(server.serve())
+    for _ in range(200):
+        if server._server is not None:
+            break
+        await asyncio.sleep(0.01)
+    assert server._server is not None
+    port = server._server.sockets[0].getsockname()[1]
+    yield port
+    server.stop()
+    await asyncio.wait_for(task, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_allowed_origin_connects(origin_server_port):
+    port = origin_server_port
+    async with websockets.connect(
+        f"ws://localhost:{port}", origin="http://allowed.example"
+    ) as ws:
+        await ws.send(_msg("o1", "/echo", "GET", payload="ok"))
+        raw = await asyncio.wait_for(ws.recv(), timeout=2)
+    assert json.loads(raw)["payload"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_disallowed_origin_is_rejected(origin_server_port):
+    port = origin_server_port
+    with pytest.raises(websockets.exceptions.InvalidStatusCode) as exc:
+        async with websockets.connect(
+            f"ws://localhost:{port}", origin="http://evil.example"
+        ):
+            pass
+    assert exc.value.status_code == 403
+
+
 @pytest.mark.asyncio
 async def test_unsub_isolation_end_to_end(server_port):
     _server, port = server_port

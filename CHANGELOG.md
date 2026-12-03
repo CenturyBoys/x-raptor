@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frames. (#4)
 - Docs: "Why X-raptor", a "Serialization & content negotiation" section, a
   "When to use this (and alternatives)" section, and a table of contents.
+- **Origin allowlist**: `XRaptor(..., origins=[...])` rejects WebSocket handshakes
+  whose `Origin` is not listed (HTTP 403), forwarded to `websockets.serve`. Default
+  `None` keeps the current accept-any behavior; include `None` in the list to also
+  accept clients without an Origin header. (#5)
+- **Built-in rate limiting** (`xraptor.RateLimiter`): a token-bucket limiter keyed
+  per connection, registered as middleware (`.register(priority=...)`). Throttled
+  messages get a `{"error": "rate limited"}` response with a `retry_after` header and
+  increment the new `xraptor_rate_limited_total` metric. Off by default. (#6)
 
 ### Changed
 - `Request.payload` / `Response.payload` are now **any codec-serializable value**

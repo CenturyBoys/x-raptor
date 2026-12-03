@@ -5,6 +5,7 @@ from .domain.methods import MethodType
 from .domain.request import Request
 from .domain.response import Response
 from .observability import Metrics
+from .ratelimit import RateLimiter
 from .server import XRaptor
 
 __all__ = [
@@ -13,6 +14,7 @@ __all__ = [
     "JSONCodec",
     "MethodType",
     "Metrics",
+    "RateLimiter",
     "Request",
     "Response",
     "XRaptor",
