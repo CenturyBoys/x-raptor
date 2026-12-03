@@ -339,11 +339,11 @@ wheels = [
 
 [[package]]
 name = "meeseeks-singleton"
-version = "0.4.4"
+version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/66/fc/7c930ef82677fda30dc8190c6cc3cc066deaafb06448beec7e8f69ebbfd3/meeseeks_singleton-0.4.4.tar.gz", hash = "sha256:d4683360f419abb22f4be1cbd1ae8a282e07304ee1ed61a85c844faf155153c6", size = 7244, upload-time = "2023-11-18T12:52:58.067Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f1/08/0da4b9427d352cce773a2c44ad55738b318e06d31f48ce33766e68243e0b/meeseeks_singleton-0.5.0.tar.gz", hash = "sha256:5bb43f13fbeee0baaa91a0efbe5314d37f43f2e48f752534d6ccf312901252bf", size = 9888, upload-time = "2026-12-03T12:43:35.644Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fe/9f/bdaa0d82337da6f2de17dd0e0a87093cef2de02a547af70cdaad5ab11818/meeseeks_singleton-0.4.4-py3-none-any.whl", hash = "sha256:e1ade489e9b9a76e9cc8a1e958d6749694bf35a71a0a273099b05c8579b301d4", size = 8672, upload-time = "2023-11-18T12:52:53.165Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/a1/286d01e776b178afceb4a91bf1cb56b8acb0ff4eaf264e6ddcf2f8cdb91a/meeseeks_singleton-0.5.0-py3-none-any.whl", hash = "sha256:a1dc45fbf09c334b36eb012b4cc0be4cdda47c75242433dd800e6ac51d9a9526", size = 10270, upload-time = "2026-12-03T12:43:34.17Z" },
 ]
 
 [[package]]
@@ -1019,7 +1019,7 @@ wheels = [
 
 [[package]]
 name = "xraptor"
-version = "0.5.0"
+version = "0.5.1"
 source = { editable = "." }
 dependencies = [
     { name = "meeseeks-singleton" },
@@ -1057,7 +1057,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "meeseeks-singleton", specifier = ">=0.4.4,<0.5" },
+    { name = "meeseeks-singleton", specifier = ">=0.5,<0.6" },
     { name = "msgpack", marker = "extra == 'msgpack'", specifier = ">=1.0,<2" },
     { name = "nats-py", marker = "extra == 'nats'", specifier = ">=2.6" },
     { name = "orjson", specifier = ">=3.11.9" },
