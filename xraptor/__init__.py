@@ -7,6 +7,7 @@ from .domain.methods import MethodType
 from .domain.request import Request
 from .domain.response import Response
 from .observability import Metrics
+from .presence import MemoryPresence, Presence, RedisPresence
 from .ratelimit import RateLimiter
 from .server import XRaptor
 
@@ -15,9 +16,12 @@ __all__ = [
     "Broadcast",
     "Codec",
     "JSONCodec",
+    "MemoryPresence",
     "MethodType",
     "Metrics",
+    "Presence",
     "RateLimiter",
+    "RedisPresence",
     "Request",
     "Response",
     "ResumableAntenna",

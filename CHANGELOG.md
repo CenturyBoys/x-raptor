@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default, no hard dependency. (#10)
 - Docs: a "Deployment & scaling" guide (TLS, sticky sessions, Redis backplane, health/
   metrics, graceful shutdown) and a structured-logging/tracing section. (#11)
+- **Presence** (`xraptor.Presence`): track who is in a channel/room plus optional
+  per-member metadata. `MemoryPresence` (in-process, dev) and `RedisPresence`
+  (cross-instance, per-member TTL refreshed by `heartbeat()`, `redis_version` extra).
+  `Broadcast.members()` exposes a single-process room snapshot. (#8)
 
 ### Changed
 - `Request.payload` / `Response.payload` are now **any codec-serializable value**

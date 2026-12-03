@@ -49,6 +49,7 @@ back to the client.
 [Middleware](#-middleware) ·
 [Antenna](#-antenna) ·
 [Broadcast](#-broadcast) ·
+[Presence](#-presence) ·
 [Resume](#-resume--reconnection) ·
 [Observability](#-observability) ·
 [Serialization](#-serialization--content-negotiation) ·
@@ -285,6 +286,44 @@ class Broadcast:
     def remove_member(self, member: str):
         """remove a member; closes the room when the last one leaves"""
 ```
+
+## 👥 Presence
+
+Presence tracks **who is currently in a channel/room** (plus optional per-member
+metadata) — for online lists, member counts, typing indicators. Call it from your
+`sub`/`unsub` handlers, the way you use `Broadcast`.
+
+```python
+import xraptor
+
+presence = xraptor.MemoryPresence()  # dev; see RedisPresence for production
+
+
+@xraptor.XRaptor.register("/room").as_sub
+async def join_room(request: xraptor.Request) -> None:
+    await presence.join("room-42", request.request_id, meta={"name": "Alice"})
+
+
+@xraptor.XRaptor.register("/room").as_unsub
+async def leave_room(request: xraptor.Request) -> None:
+    await presence.leave("room-42", request.request_id)
+
+
+# anywhere: who's here right now?
+members = await presence.members("room-42")   # {request_id: {"name": "Alice"}, ...}
+```
+
+Backends:
+
+- `xraptor.MemoryPresence` — in-process, single process, **no expiry** (dev only).
+- `xraptor.RedisPresence` — cross-instance, with a per-member **TTL** refreshed by
+  `heartbeat()`, so a client that drops without an explicit `leave` is pruned once its
+  TTL lapses (`redis_version` extra). Configure with
+  `RedisPresence.set_config({"url": "redis://...", "ttl": 30})`.
+
+`Broadcast.members()` returns the in-process members of a room if you only need a
+single-process snapshot. Join/leave **events** aren't a built-in bus — publish them by
+`post`-ing to an antenna channel from your handlers when presence changes.
 
 ## 🔁 Resume & reconnection
 
