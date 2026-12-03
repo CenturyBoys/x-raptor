@@ -49,6 +49,7 @@ back to the client.
 [Middleware](#-middleware) ·
 [Antenna](#-antenna) ·
 [Broadcast](#-broadcast) ·
+[Resume](#-resume--reconnection) ·
 [Observability](#-observability) ·
 [Serialization](#-serialization--content-negotiation) ·
 [Performance](#-performance) ·
@@ -256,12 +257,14 @@ Built-in implementations:
 
 - `xraptor.antennas.MemoryAntenna` — in-memory, single process (default).
 - `xraptor.antennas.RedisAntenna` — Redis pubsub (via the `redis_version` extra).
+- `xraptor.antennas.RedisStreamAntenna` — Redis **Streams** with bounded history and
+  [resume](#-resume--reconnection) (via the `redis_version` extra).
 - `xraptor.antennas.NatsAntenna` — NATS core pubsub (via the `nats` extra).
 
 > `is_alive` (used by `Broadcast` to prune dead members) needs a per-channel
-> subscriber count, which only Redis exposes natively. On NATS it always returns
-> `True`, so member cleanup relies on the connection layer (websocket keepalive +
-> disconnect) instead.
+> subscriber count, which only Redis **pubsub** exposes natively. On NATS and the
+> Redis **Streams** antenna it always returns `True`, so member cleanup relies on the
+> connection layer (websocket keepalive + disconnect) instead.
 
 ## 📤 Broadcast
 
@@ -281,6 +284,50 @@ class Broadcast:
     def remove_member(self, member: str):
         """remove a member; closes the room when the last one leaves"""
 ```
+
+## 🔁 Resume & reconnection
+
+A WebSocket does not resume on its own: a client that briefly drops misses whatever
+was published during the gap. x-raptor supports **resume** with two pieces.
+
+**Server — a resumable antenna.** `RedisStreamAntenna` appends each message to a
+per-channel Redis Stream (bounded by `maxlen`) and delivers it with its stream id.
+Every delivered response carries that id in `header["cursor"]`. A re-subscribe that
+includes `header["since"] = <last cursor>` replays everything produced after it, then
+tails live. Use a **stable `request_id`** per logical subscription so its stream key
+survives reconnects.
+
+```python
+import xraptor
+
+xraptor.antennas.RedisStreamAntenna.set_config(
+    {"url": "redis://:@localhost:6379/0", "maxlen": 1000}  # history per channel
+)
+_xraptor.set_antenna(xraptor.antennas.RedisStreamAntenna)
+```
+
+Implement your own resumable backend against `xraptor.ResumableAntenna`
+(`subscribe_resumable(antenna_id, since) -> AsyncIterator[(message_id, message)]`).
+
+**Client — `XRaptorClient`.** A thin async client that reconnects with backoff,
+re-sends active subscriptions, and replays the last cursor it saw as `since`:
+
+```python
+import xraptor
+
+async with xraptor.XRaptorClient("ws://localhost:8765") as client:
+    # one-shot request/response
+    reply = await client.request("/echo", "GET", payload={"hi": "there"})
+
+    # a resumable subscription (stable id so it resumes across reconnects)
+    await client.subscribe("/chat", request_id="room-42", payload={"room": "42"})
+    async for message in client.messages():
+        print(message["payload"])   # survives reconnects; gap is replayed
+```
+
+Reconnection and cursor tracking work with any backend; **replaying the gap** needs a
+resumable antenna (e.g. `RedisStreamAntenna`). Without one, the client still reconnects
+and re-subscribes — it just can't recover messages sent while it was away.
 
 ## 📊 Observability
 
@@ -439,10 +486,11 @@ control. Small surface area, typed, few dependencies.
 
 **Consider an alternative when you need:**
 
-- **Message resume/replay on reconnect, presence, or built-in auth** — look at
+- **Presence, built-in auth, or richer channel semantics** — look at
   [Centrifugo](https://centrifugal.dev/) (full-featured realtime server) or
-  [python-socketio](https://python-socketio.readthedocs.io/) (rooms, reconnection,
-  managers). These are on the x-raptor roadmap (see the issue tracker) but not here yet.
+  [python-socketio](https://python-socketio.readthedocs.io/) (rooms, managers). These
+  are on the x-raptor roadmap (see the issue tracker) but not here yet. (Message
+  [resume/replay and client reconnection](#-resume--reconnection) *are* supported.)
 - **A browser-first client with automatic reconnection and transport fallbacks** —
   Socket.IO.
 - **Tight Django/ASGI integration** — [Django Channels](https://channels.readthedocs.io/)
@@ -450,8 +498,8 @@ control. Small surface area, typed, few dependencies.
 
 > **Scaling note:** WebSocket connections are stateful. To run more than one instance
 > behind a load balancer you need **sticky sessions** *and* a cross-instance backplane
-> (the Redis antenna). Redis Pub/Sub is at-most-once — messages sent while a client is
-> disconnected are lost until resume/replay lands.
+> (the Redis antenna). Redis Pub/Sub is at-most-once; for delivery across reconnects
+> use the [Redis Streams antenna](#-resume--reconnection) (bounded history + resume).
 
 ## 🗓️ Versioning & support
 

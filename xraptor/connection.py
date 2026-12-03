@@ -9,7 +9,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.frames import CloseCode
 
 from xraptor.core.codec import DEFAULT_CODEC, Codec, codec_for_subprotocol
-from xraptor.core.interfaces import Antenna
+from xraptor.core.interfaces import Antenna, ResumableAntenna
 from xraptor.domain.request import Request
 from xraptor.domain.response import Response
 
@@ -67,23 +67,42 @@ class Connection:
     def antenna(
         self, request: Request, antenna: Antenna
     ) -> tuple[Antenna, asyncio.Task]:
+        async def deliver(data, cursor: str | None):
+            """Send one antenna message; raise ConnectionClosed to stop the loop."""
+            try:
+                if isinstance(data, bytes):
+                    data = data.decode()
+                # Carry the message id so the client can resume from it later.
+                header = {"cursor": cursor} if cursor is not None else {}
+                _response = Response.create(
+                    request_id=request.request_id,
+                    header=header,
+                    payload=data,
+                    method=request.method,
+                )
+                await self.ws_server.send(_response.encode(self.codec))
+            except ConnectionClosed:
+                raise  # client gone; stop delivering instead of spinning forever
+            except Exception as error:  # pylint: disable=W0718
+                logger.exception(error)
+
         async def listener():
-            async for data in antenna.subscribe(request.request_id):
-                try:
-                    if isinstance(data, bytes):
-                        data = data.decode()
-                    _response = Response.create(
-                        request_id=request.request_id,
-                        header={},
-                        payload=data,
-                        method=request.method,
+            try:
+                if isinstance(antenna, ResumableAntenna):
+                    since = (
+                        request.header.get("since")
+                        if isinstance(request.header, dict)
+                        else None
                     )
-                    await self.ws_server.send(_response.encode(self.codec))
-                except ConnectionClosed:
-                    # client gone; stop delivering instead of spinning forever
-                    break
-                except Exception as error:  # pylint: disable=W0718
-                    logger.exception(error)
+                    async for msg_id, data in antenna.subscribe_resumable(
+                        request.request_id, since
+                    ):
+                        await deliver(data, msg_id)
+                else:
+                    async for data in antenna.subscribe(request.request_id):
+                        await deliver(data, None)
+            except ConnectionClosed:
+                return
 
         task = asyncio.create_task(listener())
         task.add_done_callback(self._on_listener_done)
