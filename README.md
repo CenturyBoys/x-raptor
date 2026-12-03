@@ -162,6 +162,7 @@ _xraptor = xraptor.XRaptor(
     max_queue=32,        # per-connection backpressure
     ping_interval=20,    # keepalive; detects half-open connections
     ping_timeout=20,
+    origins=["https://app.example.com"],  # reject other Origins (403); None = any
 )
 ```
 
@@ -169,7 +170,8 @@ _xraptor = xraptor.XRaptor(
 
 Middleware functions run before route handlers. They can inspect/modify requests,
 short-circuit responses, or handle cross-cutting concerns like **authentication**
-and **rate limiting** (there is no built-in auth or rate limiting — this is the hook).
+and **rate limiting**. Authentication is yours to implement (the chain is the hook);
+a batteries-included [rate limiter](#rate-limiting) ships built in.
 
 ```python
 import xraptor
@@ -198,6 +200,23 @@ async def api_only_middleware(request, connection):
     # only runs for routes starting with /api/
     return None
 ```
+
+### Rate limiting
+
+`RateLimiter` is a token-bucket limiter keyed **per connection**, registered as a
+middleware. Each connection gets `max_messages` tokens that refill over
+`window_seconds`; when the bucket is empty the message is throttled (a
+`{"error": "rate limited"}` response with a `retry_after` header) and the
+`xraptor_rate_limited_total` metric is incremented. It is **off by default**.
+
+```python
+import xraptor
+
+# 100 messages/minute per connection; register it first so it runs before handlers
+xraptor.RateLimiter(max_messages=100, window_seconds=60).register(priority=0)
+```
+
+Pass a `pattern` to limit only some routes: `.register(priority=0, pattern=r"^/api/")`.
 
 ## 📡 Antenna
 
@@ -272,7 +291,8 @@ WebSocket handshake), enabled by default:
   `{"status": "ok", "uptime_seconds": ..., "active_connections": ...}`.
 - **`GET /metrics`** — Prometheus text format: `xraptor_connections_total`,
   `xraptor_connections_active`, `xraptor_requests_total`,
-  `xraptor_request_errors_total`, `xraptor_uptime_seconds`.
+  `xraptor_request_errors_total`, `xraptor_rate_limited_total`,
+  `xraptor_uptime_seconds`.
 
 Paths are configurable (or set to `None` to disable); counters are also readable
 in-process via `XRaptor.get_metrics()`.

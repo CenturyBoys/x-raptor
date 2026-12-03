@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 import signal
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import ClassVar, Self
@@ -50,6 +50,7 @@ class XRaptor:
         max_queue: int | None = 32,
         ping_interval: float | None = 20,
         ping_timeout: float | None = 20,
+        origins: Sequence[str | None] | None = None,
         health_path: str | None = "/health",
         metrics_path: str | None = "/metrics",
     ):
@@ -58,6 +59,11 @@ class XRaptor:
         :param max_queue: max buffered inbound messages per connection (backpressure)
         :param ping_interval: keepalive ping interval in seconds (None disables)
         :param ping_timeout: keepalive ping timeout in seconds
+        :param origins: allowlist of acceptable ``Origin`` header values; a
+            connection whose Origin is not listed is rejected during the handshake
+            (HTTP 403). ``None`` (default) accepts any origin — insecure for
+            browser-facing servers. Include ``None`` in the list to also accept
+            clients that send no Origin header (e.g. non-browser clients).
         :param health_path: HTTP path serving a JSON health check (None disables)
         :param metrics_path: HTTP path serving Prometheus metrics (None disables)
         """
@@ -72,6 +78,7 @@ class XRaptor:
             "max_queue": max_queue,
             "ping_interval": ping_interval,
             "ping_timeout": ping_timeout,
+            "origins": origins,
         }
 
     @classmethod

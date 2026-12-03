@@ -25,7 +25,9 @@ class Response:
             raise TypeError(f"method is not of type {MethodType}")
 
     @classmethod
-    def create(cls, request_id: str, header: dict, payload: Any, method: MethodType):
+    def create(
+        cls, request_id: str, header: dict, payload: Any, method: MethodType
+    ) -> "Response":
         """
         create a new valid Response object instance
         :param method: the request method type that generated this response
