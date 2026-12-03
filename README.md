@@ -54,6 +54,7 @@ back to the client.
 [Serialization](#-serialization--content-negotiation) ·
 [Performance](#-performance) ·
 [When to use this](#-when-to-use-this) ·
+[Deployment](#-deployment--scaling) ·
 [Extras](#-extras) ·
 [Versioning](#️-versioning--support) ·
 [Development](#️-development)
@@ -352,6 +353,45 @@ _xraptor = xraptor.XRaptor(
 )
 ```
 
+### Structured logging & tracing
+
+xraptor logs through a dedicated `logging.getLogger("xraptor")` logger, and per-request
+records carry structured context — `connection_id`, `remote_ip`, `request_id`, `route`
+— so you can correlate a log line with a connection/request. Surface them with a
+formatter that references the fields:
+
+```python
+import logging
+
+handler = logging.StreamHandler()
+handler.setFormatter(logging.Formatter(
+    "%(levelname)s %(connection_id)s %(request_id)s %(route)s %(message)s"
+))
+logging.getLogger("xraptor").addHandler(handler)
+```
+
+Tracing is opt-in via a hook wrapping each request dispatch (no hard dependency on any
+tracing library). The hook returns an async context manager — e.g. an OpenTelemetry
+span:
+
+```python
+import contextlib
+from opentelemetry import trace
+
+tracer = trace.get_tracer("xraptor")
+
+
+@contextlib.asynccontextmanager
+async def otel_span(request, connection):
+    with tracer.start_as_current_span(f"{request.method.name} {request.route}") as span:
+        span.set_attribute("xraptor.request_id", request.request_id)
+        span.set_attribute("xraptor.connection_id", connection.connection_id)
+        yield
+
+
+xraptor.XRaptor.set_trace_hook(otel_span)   # pass None to disable
+```
+
 ## 🧬 Serialization & content negotiation
 
 The request/response **envelope** is serialized by a pluggable `Codec`. The default
@@ -500,6 +540,52 @@ control. Small surface area, typed, few dependencies.
 > behind a load balancer you need **sticky sessions** *and* a cross-instance backplane
 > (the Redis antenna). Redis Pub/Sub is at-most-once; for delivery across reconnects
 > use the [Redis Streams antenna](#-resume--reconnection) (bounded history + resume).
+
+## 🚢 Deployment & scaling
+
+WebSocket connections are **stateful and long-lived**, which shapes how you run
+x-raptor in production.
+
+**TLS.** Terminate `wss://` at a reverse proxy (NGINX, Traefik, a cloud LB) or pass
+an `ssl` context to the server. Never ship plaintext `ws://` to browsers.
+
+**One process.** Put a reverse proxy in front for TLS, timeouts and
+`Origin`/`Host` hygiene. Set `origins=[...]` for browser clients, and keep
+`max_size`/`max_queue`/`ping_interval` tuned for your payloads.
+
+**More than one process/host.** Two things are required:
+
+1. **Sticky sessions at the load balancer.** A connection can't be re-routed
+   mid-stream, so the LB must pin each client to one instance (e.g. NGINX
+   `ip_hash`, or an LB with WebSocket affinity). Also raise the proxy's idle/read
+   timeout above `ping_interval` so keepalives aren't cut.
+2. **A shared backplane** so a message published on instance A reaches a subscriber
+   on instance B: use the Redis antenna. Pub/Sub (`RedisAntenna`) is at-most-once;
+   for delivery across reconnects use the Redis
+   [Streams antenna](#-resume--reconnection).
+
+```nginx
+upstream xraptor { ip_hash; server app1:8765; server app2:8765; }
+server {
+    listen 443 ssl;
+    location / {
+        proxy_pass http://xraptor;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 75s;          # > ping_interval (default 20s)
+    }
+}
+```
+
+**Health & metrics.** Point the LB liveness probe at `GET /health` and scrape
+`GET /metrics` with Prometheus (see [Observability](#-observability)).
+
+**Graceful shutdown & draining.** `serve()` stops on `SIGTERM`/`SIGINT` and closes
+open connections (code 1001). Give the orchestrator a termination grace period, and
+let clients reconnect to a healthy instance — [`XRaptorClient`](#-resume--reconnection)
+does this with backoff and resumes subscriptions.
 
 ## 🗓️ Versioning & support
 

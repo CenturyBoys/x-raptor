@@ -12,6 +12,7 @@ from xraptor.core.codec import DEFAULT_CODEC, Codec, codec_for_subprotocol
 from xraptor.core.interfaces import Antenna, ResumableAntenna
 from xraptor.domain.request import Request
 from xraptor.domain.response import Response
+from xraptor.logging_ctx import request_logger
 
 logger = logging.getLogger("xraptor")
 
@@ -84,7 +85,7 @@ class Connection:
             except ConnectionClosed:
                 raise  # client gone; stop delivering instead of spinning forever
             except Exception as error:  # pylint: disable=W0718
-                logger.exception(error)
+                request_logger(self, request).exception(error)
 
         async def listener():
             try:
