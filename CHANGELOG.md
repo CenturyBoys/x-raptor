@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `PROTOCOL.md`: a language-agnostic specification of the `xraptor.v1` wire protocol
+  (transport, subprotocol negotiation, envelope, methods, payload, resume, errors) so
+  conformant clients can be written in any language. Linked from the README, which now
+  also points to the Dart client (`CenturyBoys/xraptor_dart`).
+
 ## [0.5.0] - 2026-12-03
 
 ### Added
