@@ -1,6 +1,6 @@
 [project]
 name = "xraptor"
-version = "0.5.0"
+version = "0.5.1"
 description = "Fast as websocket easy as http"
 authors = [{ name = "Marco Sievers de Almeida", email = "im.ximit@gmail.com" }]
 requires-python = ">=3.11,<4"
@@ -17,7 +17,7 @@ dependencies = [
     "python-ulid>=2.7.0,<3",
     "witch-doctor>=1.2.0,<2",
     "python-decouple>=3.8,<4",
-    "meeseeks-singleton>=0.4.4,<0.5",
+    "meeseeks-singleton>=0.5,<0.6",
     "orjson>=3.11.9",
 ]
 
