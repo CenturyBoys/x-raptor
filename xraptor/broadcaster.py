@@ -38,6 +38,10 @@ class Broadcast:
     def _delete(cls, broadcast_id: str):
         del cls._broadcasts[broadcast_id]
 
+    def members(self) -> list[str]:
+        """Return the ids currently joined to this room (in-process snapshot)."""
+        return list(self.__members)
+
     def add_member(self, member: str):
         """
         add member on this chat room and if is the first to coming in, will open the room.

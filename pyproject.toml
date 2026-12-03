@@ -1,6 +1,6 @@
 [project]
 name = "xraptor"
-version = "0.4.1"
+version = "0.5.0"
 description = "Fast as websocket easy as http"
 authors = [{ name = "Marco Sievers de Almeida", email = "im.ximit@gmail.com" }]
 requires-python = ">=3.11,<4"
@@ -27,6 +27,7 @@ uvloop = ["uvloop>=0.19; sys_platform != 'win32'"]
 nats = [
     "nats-py>=2.6",
 ]
+msgpack = ["msgpack>=1.0,<2"]
 
 [project.urls]
 homepage = "https://github.com/CenturyBoys/x-raptor"

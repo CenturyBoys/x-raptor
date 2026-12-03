@@ -1,14 +1,14 @@
 from dataclasses import dataclass
+from typing import Any
 
-import orjson
-
+from xraptor.core.codec import DEFAULT_CODEC, Codec
 from xraptor.domain.methods import MethodType
 
 
 @dataclass(slots=True, frozen=True)
 class Request:
     request_id: str
-    payload: str
+    payload: Any
     header: dict
     route: str
     method: MethodType
@@ -18,8 +18,10 @@ class Request:
         # which would silently disable input validation in production.
         if not isinstance(self.request_id, str):
             raise TypeError(f"request_id is not of type {str}")
-        if not isinstance(self.payload, str):
-            raise TypeError(f"payload is not of type {str}")
+        # `payload` is intentionally untyped (Any): it may be a plain string or
+        # any codec-serializable structure (dict/list/...). Structured payloads
+        # are encoded once by the codec instead of being double-encoded as an
+        # escaped JSON string inside the envelope.
         if not isinstance(self.header, dict):
             raise TypeError(f"header is not of type {dict}")
         if not isinstance(self.route, str):
@@ -27,34 +29,42 @@ class Request:
         if not isinstance(self.method, MethodType):
             raise TypeError(f"method is not of type {MethodType}")
 
+    def _envelope(self) -> dict[str, Any]:
+        return {
+            "request_id": self.request_id,
+            "payload": self.payload,
+            "header": self.header,
+            "route": self.route,
+            "method": self.method.value,
+        }
+
+    def encode(self, codec: Codec = DEFAULT_CODEC) -> str | bytes:
+        """Serialize to the wire using ``codec`` (text or binary frame)."""
+        return codec.encode(self._envelope())
+
     def json(self) -> str:
+        """Return a JSON string representation (back-compat shortcut)."""
+        return DEFAULT_CODEC.encode(self._envelope())  # type: ignore[return-value]
+
+    @classmethod
+    def from_wire(cls, data: str | bytes, codec: Codec = DEFAULT_CODEC):
+        """Decode a wire message with ``codec`` into a valid Request.
+
+        :raises ValueError: if the message is not a well-formed request.
         """
-        return a string data representation
-        :return:
-        """
-        return orjson.dumps(
-            {
-                "request_id": self.request_id,
-                "payload": self.payload,
-                "header": self.header,
-                "route": self.route,
-                "method": self.method.value,
-            }
-        ).decode()
+        try:
+            message_data = codec.decode(data)
+        except Exception as error:  # any codec decode failure -> uniform ValueError
+            raise ValueError(f"malformed request: {error}") from error
+        return cls._from_mapping(message_data)
 
     @classmethod
     def from_message(cls, message: str | bytes):
-        """
-        cast string message to a valid Request object instance
-        :param message: json like string
-        :return: Request instance
-        :raises ValueError: if the message is not a well-formed request
-        """
-        try:
-            message_data = orjson.loads(message)
-        except (orjson.JSONDecodeError, TypeError) as error:
-            raise ValueError(f"malformed request: {error}") from error
+        """Decode a JSON wire message into a valid Request (back-compat)."""
+        return cls.from_wire(message, DEFAULT_CODEC)
 
+    @classmethod
+    def _from_mapping(cls, message_data: Any):
         if not isinstance(message_data, dict):
             raise ValueError("request must be a JSON object")
 

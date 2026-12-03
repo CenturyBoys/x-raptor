@@ -6,6 +6,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-03
+
+### Added
+- **Pluggable wire codec** (`xraptor.Codec`): the request/response envelope is now
+  serialized by a swappable codec with a small registry (`register_codec`,
+  `available_subprotocols`). The default stays JSON (orjson). (#2)
+- **Content negotiation via `Sec-WebSocket-Protocol`**: the server advertises one
+  subprotocol per registered codec (`xraptor.v1+json`, `xraptor.v1+msgpack`, …) and
+  the negotiated value selects the codec per connection. Clients that negotiate no
+  subprotocol fall back to JSON, so existing clients are unaffected. (#3)
+- **Optional MessagePack codec** behind the new `msgpack` extra
+  (`pip install 'xraptor[msgpack]'`): a binary codec (~20–50% smaller than JSON,
+  schema-less), registered only when the extra is installed and sent as binary
+  frames. (#4)
+- Docs: "Why X-raptor", a "Serialization & content negotiation" section, a
+  "When to use this (and alternatives)" section, and a table of contents.
+- **Origin allowlist**: `XRaptor(..., origins=[...])` rejects WebSocket handshakes
+  whose `Origin` is not listed (HTTP 403), forwarded to `websockets.serve`. Default
+  `None` keeps the current accept-any behavior; include `None` in the list to also
+  accept clients without an Origin header. (#5)
+- **Built-in rate limiting** (`xraptor.RateLimiter`): a token-bucket limiter keyed
+  per connection, registered as middleware (`.register(priority=...)`). Throttled
+  messages get a `{"error": "rate limited"}` response with a `retry_after` header and
+  increment the new `xraptor_rate_limited_total` metric. Off by default. (#6)
+- **Message resume/replay** via `xraptor.antennas.RedisStreamAntenna` (Redis Streams,
+  `redis_version` extra): each message is appended to a per-channel stream bounded by
+  `maxlen` and delivered with its id in `header["cursor"]`; a re-subscribe carrying
+  `header["since"]` replays what was produced after it, then tails live. New optional
+  `xraptor.ResumableAntenna` interface (`subscribe_resumable`) for custom resumable
+  backends. (#7)
+- **Client with reconnection + resume** (`xraptor.XRaptorClient`): async client that
+  reconnects with exponential backoff, re-sends active subscriptions, tracks the last
+  `cursor` per subscription and replays it as `since`, and offers `request()` for
+  one-shot GET/POST/PUT. (#9)
+- **Structured logging context**: per-request log records now carry `connection_id`,
+  `remote_ip`, `request_id` and `route` (via `logging.LoggerAdapter`), so logs can be
+  correlated to a connection/request. (#10)
+- **Optional tracing hook**: `XRaptor.set_trace_hook(hook)` wraps each request dispatch
+  in a caller-provided async context manager (e.g. an OpenTelemetry span). Off by
+  default, no hard dependency. (#10)
+- Docs: a "Deployment & scaling" guide (TLS, sticky sessions, Redis backplane, health/
+  metrics, graceful shutdown) and a structured-logging/tracing section. (#11)
+- **Presence** (`xraptor.Presence`): track who is in a channel/room plus optional
+  per-member metadata. `MemoryPresence` (in-process, dev) and `RedisPresence`
+  (cross-instance, per-member TTL refreshed by `heartbeat()`, `redis_version` extra).
+  `Broadcast.members()` exposes a single-process room snapshot. (#8)
+
+### Changed
+- `Request.payload` / `Response.payload` are now **any codec-serializable value**
+  (previously required to be a `str`). A structured payload (dict/list/…) is encoded
+  **once** by the codec instead of being double-encoded as an escaped JSON string
+  inside the envelope. Passing a `str` payload still works and is sent verbatim, so
+  this is backward compatible on the wire for JSON clients. (#2)
+- Added `Request.encode(codec)` / `Response.encode(codec)` and `Request.from_wire(
+  data, codec)`; `json()` / `from_message()` are retained as JSON shortcuts.
+
 ## [0.4.1] - 2026-07-29
 
 ### Changed

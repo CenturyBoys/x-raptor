@@ -144,6 +144,84 @@ async def test_metrics_endpoint(server_port):
 
 
 @pytest.mark.asyncio
+async def test_msgpack_subprotocol_round_trip(server_port):
+    """A client negotiating msgpack exchanges binary frames with a structured
+    payload that survives the round-trip without JSON-in-JSON escaping."""
+    import msgpack
+
+    _server, port = server_port
+    async with websockets.connect(
+        f"ws://localhost:{port}", subprotocols=["xraptor.v1+msgpack"]
+    ) as ws:
+        assert ws.subprotocol == "xraptor.v1+msgpack"
+        envelope = {
+            "request_id": "mp1",
+            "payload": {"text": "olá", "n": [1, 2, 3]},  # structured, not a string
+            "header": {},
+            "route": "/echo",
+            "method": "GET",
+        }
+        await ws.send(msgpack.packb(envelope, use_bin_type=True))
+        raw = await asyncio.wait_for(ws.recv(), timeout=2)
+    assert isinstance(raw, bytes)  # binary frame back
+    data = msgpack.unpackb(raw, raw=False)
+    assert data["request_id"] == "mp1"
+    assert data["payload"] == {"text": "olá", "n": [1, 2, 3]}
+
+
+@pytest.mark.asyncio
+async def test_legacy_client_without_subprotocol_uses_json(server_port):
+    """A client that negotiates no subprotocol still works on JSON (back-compat)."""
+    _server, port = server_port
+    async with websockets.connect(f"ws://localhost:{port}") as ws:
+        assert ws.subprotocol is None
+        await ws.send(_msg("legacy", "/echo", "GET", payload="hi"))
+        raw = await asyncio.wait_for(ws.recv(), timeout=2)
+    assert isinstance(raw, str)
+    assert json.loads(raw)["payload"] == "hi"
+
+
+@pytest_asyncio.fixture
+async def origin_server_port():
+    """A server that only accepts the allowed origin."""
+    xraptor.XRaptor.set_antenna(MemoryAntenna)
+    server = xraptor.XRaptor("localhost", 0, origins=["http://allowed.example"])
+    server.load_routes()
+    task = asyncio.ensure_future(server.serve())
+    for _ in range(200):
+        if server._server is not None:
+            break
+        await asyncio.sleep(0.01)
+    assert server._server is not None
+    port = server._server.sockets[0].getsockname()[1]
+    yield port
+    server.stop()
+    await asyncio.wait_for(task, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_allowed_origin_connects(origin_server_port):
+    port = origin_server_port
+    async with websockets.connect(
+        f"ws://localhost:{port}", origin="http://allowed.example"
+    ) as ws:
+        await ws.send(_msg("o1", "/echo", "GET", payload="ok"))
+        raw = await asyncio.wait_for(ws.recv(), timeout=2)
+    assert json.loads(raw)["payload"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_disallowed_origin_is_rejected(origin_server_port):
+    port = origin_server_port
+    with pytest.raises(websockets.exceptions.InvalidStatusCode) as exc:
+        async with websockets.connect(
+            f"ws://localhost:{port}", origin="http://evil.example"
+        ):
+            pass
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
 async def test_unsub_isolation_end_to_end(server_port):
     _server, port = server_port
     async with (

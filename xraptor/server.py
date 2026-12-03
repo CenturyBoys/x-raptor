@@ -1,8 +1,10 @@
 import asyncio
+import contextlib
 import logging
 import re
 import signal
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import ClassVar, Self
@@ -15,15 +17,27 @@ from websockets import serve
 from websockets.frames import CloseCode
 
 from xraptor.connection import Connection
+from xraptor.core.codec import available_subprotocols
 from xraptor.core.interfaces import Antenna
 from xraptor.domain.methods import MethodType
 from xraptor.domain.response import Response
 from xraptor.domain.route import Route
+from xraptor.logging_ctx import request_logger
 from xraptor.observability import Metrics
 
 from .domain.request import Request
 
 logger = logging.getLogger("xraptor")
+
+#: A tracing hook receives ``(request, connection)`` and returns an async context
+#: manager wrapping the request dispatch (e.g. an OpenTelemetry span).
+TraceHook = Callable[["Request", "Connection"], AbstractAsyncContextManager]
+
+
+@contextlib.asynccontextmanager
+async def _null_span():
+    """No-op async context manager used when no trace hook is set."""
+    yield
 
 
 @dataclass
@@ -39,6 +53,7 @@ class XRaptor:
     _antenna_cls: ClassVar[type[Antenna] | None] = None
     _middlewares: ClassVar[list[MiddlewareConfig]] = []
     _metrics: ClassVar[Metrics] = Metrics()
+    _trace_hook: ClassVar[TraceHook | None] = None
 
     def __init__(
         self,
@@ -49,6 +64,7 @@ class XRaptor:
         max_queue: int | None = 32,
         ping_interval: float | None = 20,
         ping_timeout: float | None = 20,
+        origins: Sequence[str | None] | None = None,
         health_path: str | None = "/health",
         metrics_path: str | None = "/metrics",
     ):
@@ -57,6 +73,11 @@ class XRaptor:
         :param max_queue: max buffered inbound messages per connection (backpressure)
         :param ping_interval: keepalive ping interval in seconds (None disables)
         :param ping_timeout: keepalive ping timeout in seconds
+        :param origins: allowlist of acceptable ``Origin`` header values; a
+            connection whose Origin is not listed is rejected during the handshake
+            (HTTP 403). ``None`` (default) accepts any origin — insecure for
+            browser-facing servers. Include ``None`` in the list to also accept
+            clients that send no Origin header (e.g. non-browser clients).
         :param health_path: HTTP path serving a JSON health check (None disables)
         :param metrics_path: HTTP path serving Prometheus metrics (None disables)
         """
@@ -71,6 +92,7 @@ class XRaptor:
             "max_queue": max_queue,
             "ping_interval": ping_interval,
             "ping_timeout": ping_timeout,
+            "origins": origins,
         }
 
     @classmethod
@@ -136,6 +158,10 @@ class XRaptor:
             self._ip,
             self._port,
             process_request=self._process_request,
+            # Advertise one subprotocol per registered codec (JSON always, plus
+            # msgpack when the extra is installed). websockets' default
+            # negotiation picks a common one or none (-> JSON for legacy clients).
+            subprotocols=available_subprotocols(),
             **self._serve_options,
         ) as server:
             self._server = server
@@ -162,6 +188,16 @@ class XRaptor:
     def get_metrics(cls) -> Metrics:
         """Return the live server metrics (connections, requests, errors, uptime)."""
         return cls._metrics
+
+    @classmethod
+    def set_trace_hook(cls, hook: TraceHook | None) -> None:
+        """Install a tracing hook wrapping each request dispatch.
+
+        ``hook(request, connection)`` must return an async context manager (e.g.
+        one that starts/ends an OpenTelemetry span). Pass ``None`` to disable.
+        Tracing is off by default and has no hard dependency.
+        """
+        cls._trace_hook = hook
 
     def _install_signal_handlers(self) -> None:
         loop = asyncio.get_running_loop()
@@ -281,21 +317,22 @@ class XRaptor:
         XRaptor._metrics.connections_total += 1
         XRaptor._metrics.connections_active += 1
         close_code: CloseCode = CloseCode.NORMAL_CLOSURE
+        clog = request_logger(connection)
         try:
             async for message in connection.ws_server:
                 await XRaptor._handle_request(message, connection)
         except websockets.exceptions.ConnectionClosed:
             # expected when a client disconnects — not an error, no traceback
-            logger.debug("connection closed by peer")
+            clog.debug("connection closed by peer")
             close_code = CloseCode.GOING_AWAY
         except websockets.exceptions.InvalidHandshake as error:
-            logger.exception(error)
+            clog.exception(error)
             close_code = CloseCode.TLS_HANDSHAKE
         except websockets.exceptions.WebSocketException as error:
-            logger.exception(error)
+            clog.exception(error)
             close_code = CloseCode.PROTOCOL_ERROR
         except Exception as error:  # pylint: disable=W0718
-            logger.exception(error)
+            clog.exception(error)
             close_code = CloseCode.ABNORMAL_CLOSURE
         finally:
             XRaptor._metrics.connections_active -= 1
@@ -305,50 +342,60 @@ class XRaptor:
     @staticmethod
     async def _handle_request(message: str | bytes, connection: Connection):
         try:
-            request = Request.from_message(message)
+            request = Request.from_wire(message, connection.codec)
         except ValueError as error:
             # client-side malformed input — drop it without a server-side traceback
             XRaptor._metrics.request_errors_total += 1
-            logger.warning("dropping malformed request: %s", error)
+            request_logger(connection).warning("dropping malformed request: %s", error)
             return
 
         XRaptor._metrics.requests_total += 1
+        rlog = request_logger(connection, request)
+        hook = XRaptor._trace_hook
+        span = hook(request, connection) if hook is not None else _null_span()
         try:
-            middleware_result = await XRaptor._run_middlewares(request, connection)
-            if middleware_result is not None:
-                await connection.ws_server.send(middleware_result.json())
-                return
+            async with span:
+                middleware_result = await XRaptor._run_middlewares(request, connection)
+                if middleware_result is not None:
+                    await connection.ws_server.send(
+                        middleware_result.encode(connection.codec)
+                    )
+                    return
 
-            result = None
-            if func := XRaptor.route_matcher(request.method, request.route):
-                if request.method in (MethodType.GET, MethodType.POST, MethodType.PUT):
-                    result = await func(request)
-                if request.method == MethodType.SUB:
-                    result = await XRaptor._subscribe(request, connection, func)
-                if request.method == MethodType.UNSUB:
-                    result = await func(request)
-                    await connection.unregister_response_receiver(request)
-                if result is not None:
-                    await connection.ws_server.send(result.json())
-                return
-            await connection.ws_server.send(
-                Response.create(
-                    request_id=request.request_id,
-                    header={},
-                    payload='{"message": "Not registered"}',
-                    method=request.method,
-                ).json()
-            )
+                result = None
+                if func := XRaptor.route_matcher(request.method, request.route):
+                    if request.method in (
+                        MethodType.GET,
+                        MethodType.POST,
+                        MethodType.PUT,
+                    ):
+                        result = await func(request)
+                    if request.method == MethodType.SUB:
+                        result = await XRaptor._subscribe(request, connection, func)
+                    if request.method == MethodType.UNSUB:
+                        result = await func(request)
+                        await connection.unregister_response_receiver(request)
+                    if result is not None:
+                        await connection.ws_server.send(result.encode(connection.codec))
+                    return
+                await connection.ws_server.send(
+                    Response.create(
+                        request_id=request.request_id,
+                        header={},
+                        payload='{"message": "Not registered"}',
+                        method=request.method,
+                    ).encode(connection.codec)
+                )
         except Exception as error:  # pylint: disable=W0718
             XRaptor._metrics.request_errors_total += 1
-            logger.exception(error)
+            rlog.exception(error)
             _response = Response.create(
                 request_id=request.request_id,
                 header={},
                 payload='{"message": "fail"}',
                 method=request.method,
             )
-            await connection.ws_server.send(_response.json())
+            await connection.ws_server.send(_response.encode(connection.codec))
 
     @staticmethod
     async def _subscribe(
@@ -360,6 +407,6 @@ class XRaptor:
             connection.register_response_receiver(request)
             return await func(request)
         except Exception as error:  # pylint: disable=W0718
-            logger.exception(error)
+            request_logger(connection, request).exception(error)
             await connection.unregister_response_receiver(request)
             return None

@@ -12,6 +12,7 @@ class Metrics:
         "_start",
         "connections_active",
         "connections_total",
+        "rate_limited_total",
         "request_errors_total",
         "requests_total",
     )
@@ -21,6 +22,7 @@ class Metrics:
         self.connections_active = 0
         self.requests_total = 0
         self.request_errors_total = 0
+        self.rate_limited_total = 0
         self._start = time.monotonic()
 
     def uptime_seconds(self) -> float:
@@ -59,6 +61,12 @@ class Metrics:
                 "counter",
                 "Total request errors",
                 self.request_errors_total,
+            ),
+            (
+                "xraptor_rate_limited_total",
+                "counter",
+                "Total requests throttled by a rate limiter",
+                self.rate_limited_total,
             ),
             (
                 "xraptor_uptime_seconds",

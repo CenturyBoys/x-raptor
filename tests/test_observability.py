@@ -18,4 +18,6 @@ def test_prometheus_format():
     assert "# TYPE xraptor_requests_total counter" in _text
     assert "xraptor_requests_total 5" in _text
     assert "xraptor_connections_total 2" in _text
+    assert "# TYPE xraptor_rate_limited_total counter" in _text
+    assert "xraptor_rate_limited_total 0" in _text
     assert _text.endswith("\n")
