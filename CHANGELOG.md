@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-03
+
 ### Added
 - **Pluggable wire codec** (`xraptor.Codec`): the request/response envelope is now
   serialized by a swappable codec with a small registry (`register_codec`,
