@@ -38,6 +38,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reconnects with exponential backoff, re-sends active subscriptions, tracks the last
   `cursor` per subscription and replays it as `since`, and offers `request()` for
   one-shot GET/POST/PUT. (#9)
+- **Structured logging context**: per-request log records now carry `connection_id`,
+  `remote_ip`, `request_id` and `route` (via `logging.LoggerAdapter`), so logs can be
+  correlated to a connection/request. (#10)
+- **Optional tracing hook**: `XRaptor.set_trace_hook(hook)` wraps each request dispatch
+  in a caller-provided async context manager (e.g. an OpenTelemetry span). Off by
+  default, no hard dependency. (#10)
+- Docs: a "Deployment & scaling" guide (TLS, sticky sessions, Redis backplane, health/
+  metrics, graceful shutdown) and a structured-logging/tracing section. (#11)
 
 ### Changed
 - `Request.payload` / `Response.payload` are now **any codec-serializable value**
