@@ -24,6 +24,39 @@ back to the client.
 > ⚠️ **Pre-1.0:** the public API may still change between minor versions. Pin a
 > version if you depend on it.
 
+## Why X-raptor
+
+- **HTTP-like ergonomics over one socket** — register `get`/`post`/`put`/`sub`/`unsub`
+  handlers with decorators; no manual frame or message routing.
+- **Multiple async responses per request** — each `request_id` is a pubsub *antenna*,
+  so a single `sub` can stream many messages back.
+- **Pluggable pubsub backends** — in-memory (dev), Redis or NATS via extras, behind
+  one small `Antenna` interface you can implement yourself.
+- **Pluggable wire codec** — JSON by default (orjson), optional binary MessagePack,
+  negotiated per connection via the WebSocket subprotocol. No double-encoding of
+  structured payloads.
+- **Production knobs built in** — keepalive ping/timeout, inbound size cap and
+  per-connection backpressure, graceful shutdown, `/health` and Prometheus `/metrics`.
+- **Typed and tested** — ships `py.typed` (PEP 561), mypy-clean, CI-gated at ≥85%
+  coverage across Python 3.11–3.14, plus a load/soak harness.
+
+## Contents
+
+[Install](#-installation) ·
+[Quick start](#-quick-start) ·
+[Message format](#-message-format) ·
+[Server](#️-start-server) ·
+[Middleware](#-middleware) ·
+[Antenna](#-antenna) ·
+[Broadcast](#-broadcast) ·
+[Observability](#-observability) ·
+[Serialization](#-serialization--content-negotiation) ·
+[Performance](#-performance) ·
+[When to use this](#-when-to-use-this) ·
+[Extras](#-extras) ·
+[Versioning](#️-versioning--support) ·
+[Development](#️-development)
+
 ## 📦 Installation
 
 ```shell
@@ -67,15 +100,17 @@ with `load_routes()`.
 
 ## 📨 Message format
 
-Every inbound message is a **request** and every outbound message is a **response**,
-both JSON objects. `payload` is always a string (usually JSON-encoded).
+Every inbound message is a **request** and every outbound message is a **response**.
+`payload` can be a **string** or any **codec-serializable value** (dict, list, number,
+…). A structured payload is encoded **once** by the wire codec — no escaped
+JSON-in-JSON.
 
 **Request**
 
 ```json
 {
   "request_id": "01H...",
-  "payload": "{\"text\": \"hello\"}",
+  "payload": {"text": "hello"},
   "header": {"token": "..."},
   "route": "/send_message_to_chat_room",
   "method": "POST"
@@ -87,7 +122,7 @@ both JSON objects. `payload` is always a string (usually JSON-encoded).
 ```json
 {
   "request_id": "01H...",
-  "payload": "{\"ok\": true}",
+  "payload": {"ok": true},
   "header": {},
   "method": "POST"
 }
@@ -95,6 +130,10 @@ both JSON objects. `payload` is always a string (usually JSON-encoded).
 
 `method` is case-insensitive on the way in. Unmatched routes get a
 `{"message": "Not registered"}` response; malformed messages are dropped.
+
+> Passing a pre-serialized **string** payload (e.g. `'{"ok": true}'`) still works and
+> stays on the wire verbatim — handy when a payload is opaque to the server. See
+> [Serialization](#-serialization--content-negotiation).
 
 ## 🖥️ Start server
 
@@ -246,6 +285,58 @@ _xraptor = xraptor.XRaptor(
 )
 ```
 
+## 🧬 Serialization & content negotiation
+
+The request/response **envelope** is serialized by a pluggable `Codec`. The default
+is JSON (orjson), sent as a text frame — so existing clients work unchanged. An
+optional binary **MessagePack** codec (~20–50% smaller than JSON, schema-less) is
+available via the [`msgpack` extra](#messagepack).
+
+The codec is chosen **per connection** using the standard WebSocket subprotocol
+mechanism (`Sec-WebSocket-Protocol`), the moral equivalent of HTTP
+`Accept`/`Content-Type`:
+
+- The server advertises one token per registered codec: `xraptor.v1+json`,
+  `xraptor.v1+msgpack`, …
+- The client offers the ones it supports; the negotiated token selects the codec.
+- A client that offers **no** subprotocol (or an unknown one) falls back to JSON.
+
+```python
+import msgpack  # requires the `msgpack` extra
+from websockets.asyncio.client import connect
+
+async with connect("ws://localhost:8765", subprotocols=["xraptor.v1+msgpack"]) as ws:
+    await ws.send(msgpack.packb({
+        "request_id": "1", "payload": {"text": "hi"},
+        "header": {}, "route": "/echo", "method": "GET",
+    }))
+    reply = msgpack.unpackb(await ws.recv(), raw=False)
+```
+
+### Custom codec
+
+Implement the `Codec` interface and register it; it becomes negotiable automatically:
+
+```python
+import xraptor
+
+
+class CBORCodec(xraptor.Codec):
+    name = "cbor"      # advertised as the `xraptor.v1+cbor` subprotocol
+    binary = True
+
+    def encode(self, obj: dict) -> bytes:
+        import cbor2
+        return cbor2.dumps(obj)
+
+    def decode(self, data):
+        import cbor2
+        return cbor2.loads(data)
+
+
+xraptor.register_codec(CBORCodec())
+```
+
 ## ⚡ Performance
 
 - Request/response (de)serialization uses [orjson](https://github.com/ijl/orjson).
@@ -293,6 +384,17 @@ import xraptor
 xraptor.antennas.NatsAntenna.set_config({"servers": "nats://localhost:4222"})
 ```
 
+### MessagePack
+
+Adds [msgpack](https://pypi.org/project/msgpack/) and registers the binary
+`xraptor.v1+msgpack` codec (see [Serialization](#-serialization--content-negotiation)).
+
+```shell
+pip install 'xraptor[msgpack]'
+# or
+uv add 'xraptor[msgpack]'
+```
+
 ### uvloop
 
 Optional faster event loop (excluded on Windows).
@@ -308,6 +410,28 @@ A minimal chat implementation exercising the `sub`, `post` and `unsub` routes
 
 - Server: [example/server.py](./example/server.py)
 - Client: [example/client.py](./example/client.py)
+
+## 🧭 When to use this
+
+**Good fit:** you want HTTP-style routing and request/response semantics over a
+single WebSocket, with server-pushed streams (`sub`) and a simple pubsub backend you
+control. Small surface area, typed, few dependencies.
+
+**Consider an alternative when you need:**
+
+- **Message resume/replay on reconnect, presence, or built-in auth** — look at
+  [Centrifugo](https://centrifugal.dev/) (full-featured realtime server) or
+  [python-socketio](https://python-socketio.readthedocs.io/) (rooms, reconnection,
+  managers). These are on the x-raptor roadmap (see the issue tracker) but not here yet.
+- **A browser-first client with automatic reconnection and transport fallbacks** —
+  Socket.IO.
+- **Tight Django/ASGI integration** — [Django Channels](https://channels.readthedocs.io/)
+  or [Starlette/FastAPI WebSockets](https://fastapi.tiangolo.com/advanced/websockets/).
+
+> **Scaling note:** WebSocket connections are stateful. To run more than one instance
+> behind a load balancer you need **sticky sessions** *and* a cross-instance backplane
+> (the Redis antenna). Redis Pub/Sub is at-most-once — messages sent while a client is
+> disconnected are lost until resume/replay lands.
 
 ## 🗓️ Versioning & support
 

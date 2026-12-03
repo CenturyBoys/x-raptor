@@ -15,6 +15,7 @@ from websockets import serve
 from websockets.frames import CloseCode
 
 from xraptor.connection import Connection
+from xraptor.core.codec import available_subprotocols
 from xraptor.core.interfaces import Antenna
 from xraptor.domain.methods import MethodType
 from xraptor.domain.response import Response
@@ -136,6 +137,10 @@ class XRaptor:
             self._ip,
             self._port,
             process_request=self._process_request,
+            # Advertise one subprotocol per registered codec (JSON always, plus
+            # msgpack when the extra is installed). websockets' default
+            # negotiation picks a common one or none (-> JSON for legacy clients).
+            subprotocols=available_subprotocols(),
             **self._serve_options,
         ) as server:
             self._server = server
@@ -305,7 +310,7 @@ class XRaptor:
     @staticmethod
     async def _handle_request(message: str | bytes, connection: Connection):
         try:
-            request = Request.from_message(message)
+            request = Request.from_wire(message, connection.codec)
         except ValueError as error:
             # client-side malformed input — drop it without a server-side traceback
             XRaptor._metrics.request_errors_total += 1
@@ -316,7 +321,9 @@ class XRaptor:
         try:
             middleware_result = await XRaptor._run_middlewares(request, connection)
             if middleware_result is not None:
-                await connection.ws_server.send(middleware_result.json())
+                await connection.ws_server.send(
+                    middleware_result.encode(connection.codec)
+                )
                 return
 
             result = None
@@ -329,7 +336,7 @@ class XRaptor:
                     result = await func(request)
                     await connection.unregister_response_receiver(request)
                 if result is not None:
-                    await connection.ws_server.send(result.json())
+                    await connection.ws_server.send(result.encode(connection.codec))
                 return
             await connection.ws_server.send(
                 Response.create(
@@ -337,7 +344,7 @@ class XRaptor:
                     header={},
                     payload='{"message": "Not registered"}',
                     method=request.method,
-                ).json()
+                ).encode(connection.codec)
             )
         except Exception as error:  # pylint: disable=W0718
             XRaptor._metrics.request_errors_total += 1
@@ -348,7 +355,7 @@ class XRaptor:
                 payload='{"message": "fail"}',
                 method=request.method,
             )
-            await connection.ws_server.send(_response.json())
+            await connection.ws_server.send(_response.encode(connection.codec))
 
     @staticmethod
     async def _subscribe(

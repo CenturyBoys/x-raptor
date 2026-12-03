@@ -27,6 +27,7 @@ uvloop = ["uvloop>=0.19; sys_platform != 'win32'"]
 nats = [
     "nats-py>=2.6",
 ]
+msgpack = ["msgpack>=1.0,<2"]
 
 [project.urls]
 homepage = "https://github.com/CenturyBoys/x-raptor"

@@ -144,6 +144,44 @@ async def test_metrics_endpoint(server_port):
 
 
 @pytest.mark.asyncio
+async def test_msgpack_subprotocol_round_trip(server_port):
+    """A client negotiating msgpack exchanges binary frames with a structured
+    payload that survives the round-trip without JSON-in-JSON escaping."""
+    import msgpack
+
+    _server, port = server_port
+    async with websockets.connect(
+        f"ws://localhost:{port}", subprotocols=["xraptor.v1+msgpack"]
+    ) as ws:
+        assert ws.subprotocol == "xraptor.v1+msgpack"
+        envelope = {
+            "request_id": "mp1",
+            "payload": {"text": "olá", "n": [1, 2, 3]},  # structured, not a string
+            "header": {},
+            "route": "/echo",
+            "method": "GET",
+        }
+        await ws.send(msgpack.packb(envelope, use_bin_type=True))
+        raw = await asyncio.wait_for(ws.recv(), timeout=2)
+    assert isinstance(raw, bytes)  # binary frame back
+    data = msgpack.unpackb(raw, raw=False)
+    assert data["request_id"] == "mp1"
+    assert data["payload"] == {"text": "olá", "n": [1, 2, 3]}
+
+
+@pytest.mark.asyncio
+async def test_legacy_client_without_subprotocol_uses_json(server_port):
+    """A client that negotiates no subprotocol still works on JSON (back-compat)."""
+    _server, port = server_port
+    async with websockets.connect(f"ws://localhost:{port}") as ws:
+        assert ws.subprotocol is None
+        await ws.send(_msg("legacy", "/echo", "GET", payload="hi"))
+        raw = await asyncio.wait_for(ws.recv(), timeout=2)
+    assert isinstance(raw, str)
+    assert json.loads(raw)["payload"] == "hi"
+
+
+@pytest.mark.asyncio
 async def test_unsub_isolation_end_to_end(server_port):
     _server, port = server_port
     async with (
